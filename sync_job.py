@@ -6,6 +6,7 @@ from core.ai import AI
 from core.config import load_config
 from core.db import DB
 from core.sync import run_sync
+from core.topics import backfill
 
 
 def main() -> int:
@@ -23,7 +24,9 @@ def main() -> int:
     ai = AI(cfg.anthropic_key, cfg.voyage_key, cfg.index_model, cfg.query_model, cfg.voyage_model)
     stats = run_sync(cfg, db, ai)
     print("Ergebnis:", stats)
-    return 1 if stats["fehler"] else 0
+    nach = backfill(db, ai)  # fehlende Themen / Bedeutungs-Index nachholen
+    print("Nachgeholt:", nach)
+    return 1 if stats["fehler"] or nach["fehler"] else 0
 
 
 if __name__ == "__main__":

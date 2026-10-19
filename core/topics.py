@@ -102,14 +102,13 @@ def backfill(db: DB, ai: AI, log: Callable[[str], None] = print) -> dict:
                 f"Seite {p['page_number']}\n{p['content']}\n{p['figure_description']}"[:8000]
                 for p in chunk
             ]
-            try:
-                vecs = ai.embed(texts, "document") or []
-                for p, v in zip(chunk, vecs):
+            vecs, err = ai.embed_safe(texts, "document")
+            for p, v in zip(chunk, vecs):
+                if v:
                     db.update("pages", {"id": f"eq.{p['id']}"},
                               {"embedding": "[" + ",".join(f"{x:.6f}" for x in v) + "]"})
                     stats["embeddings"] += 1
-            except Exception as e:
+            if err:
                 stats["fehler"] += 1
-                log(f"   ✗ Embeddings: {e}")
-                break
+                log(f"   ✗ Bedeutungs-Index: {err}")
     return stats

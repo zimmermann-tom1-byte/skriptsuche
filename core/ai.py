@@ -45,6 +45,19 @@ def _parse_json(text: str):
     return json.JSONDecoder().raw_decode(text[start:])[0]  # ignoriert Text nach dem JSON
 
 
+def _latin_only(text: str) -> str:
+    """Behält lateinische Schrift, Ziffern, Satz- und Mathezeichen; entfernt z. B. CJK-Zeichen."""
+    keep = []
+    for ch in text:
+        o = ord(ch)
+        if ch in "\n\t" or 32 <= o < 0x0250 or 0x0370 <= o < 0x0400 or 0x2000 <= o < 0x2BFF:
+            keep.append(ch)
+        else:
+            keep.append(" ")
+    cleaned = re.sub(r"[ \t]+", " ", "".join(keep)).strip()
+    return cleaned or "(leer)"
+
+
 class AI:
     def __init__(self, anthropic_key: str | None, voyage_key: str | None,
                  index_model: str, query_model: str, voyage_model: str):
@@ -175,6 +188,32 @@ class AI:
             return [dict(c, grund="") for c in candidates[:top]]
 
     # ---------- Embeddings ----------
+    def embed_safe(self, texts: list[str], input_type: str = "document"
+                   ) -> tuple[list[list[float] | None], str | None]:
+        """Wie embed(), aber eine problematische Seite blockiert nicht die anderen.
+
+        Reihenfolge: ganzer Stapel → einzeln → einzeln mit bereinigtem Text
+        (z. B. falsch erkannte Handschrift mit fremden Schriftzeichen).
+        Rückgabe: Vektoren (None = fehlgeschlagen) und letzte Fehlermeldung.
+        """
+        if not self.voyage_key or not texts:
+            return [None] * len(texts), None
+        try:
+            return list(self.embed(texts, input_type) or []), None
+        except Exception as e:
+            last_err = str(e)
+        out: list[list[float] | None] = []
+        for t in texts:
+            vec = None
+            for candidate in (t, _latin_only(t)):
+                try:
+                    vec = (self.embed([candidate], input_type) or [None])[0]
+                    break
+                except Exception as e:
+                    last_err = str(e)
+            out.append(vec)
+        return out, (last_err if any(v is None for v in out) else None)
+
     def embed(self, texts: list[str], input_type: str) -> list[list[float]] | None:
         if not self.voyage_key or not texts:
             return None
@@ -191,7 +230,8 @@ class AI:
                 if r.status_code != 429:
                     break
                 time.sleep(min(60, 15 * (attempt + 1)))
-            r.raise_for_status()
+            if r.status_code >= 400:
+                raise RuntimeError(f"Voyage {r.status_code}: {r.text[:300]}")
             data = sorted(r.json()["data"], key=lambda d: d["index"])
             out += [d["embedding"] for d in data]
         return out

@@ -92,13 +92,11 @@ def index_pdf(
         f"{meta['fach']} | {meta['name']} | Seite {p['page_number']}\n{p['content']}\n{p['figure_description']}"[:8000]
         for p in pages
     ]
-    try:
-        vectors = ai.embed(embed_inputs, "document")
-    except Exception as e:
-        log(f"    ⚠ Embeddings fehlgeschlagen ({e}) – nur Volltextsuche für diese Datei")
-        vectors = None
-    if vectors:
-        for p, v in zip(pages, vectors):
+    vectors, err = ai.embed_safe(embed_inputs, "document")
+    if err:
+        log(f"    ⚠ Bedeutungs-Index für {sum(v is None for v in vectors)} Seite(n) fehlgeschlagen: {err}")
+    for p, v in zip(pages, vectors):
+        if v:
             p["embedding"] = "[" + ",".join(f"{x:.6f}" for x in v) + "]"
 
     for k in range(0, len(pages), 50):

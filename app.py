@@ -9,7 +9,7 @@ import sys
 
 import streamlit as st
 
-APP_VERSION = "2026-10-12c"
+APP_VERSION = "2026-10-19"
 
 
 def _reload_changed_modules() -> bool:
@@ -324,12 +324,13 @@ with tab_setup:
         st.warning("Nicht vollständig eingelesen – bitte im Tab „Unterlagen hinzufügen“ erneut hochladen:\n\n"
                    + "\n".join(f"- {d['fach']} / {d['name']}" for d in kaputt))
     if ohne_emb and cfg.voyage_key:
-        st.write(f"🧭 {len(ohne_emb)} Seiten ohne Bedeutungs-Index (Voyage war überlastet).")
+        st.write(f"🧭 {len(ohne_emb)} Seiten ohne Bedeutungs-Index (Volltextsuche funktioniert trotzdem).")
     if (ohne_emb and cfg.voyage_key) or any(not d.get("topics") for d in alle if d.get("indexed_at")):
         if st.button("Fehlendes nachholen"):
             with st.status("Hole nach …", expanded=True) as status:
                 s = backfill(db, ai, log=st.write)
                 status.update(label=f"Fertig: {s['themen']} Themenübersichten, {s['embeddings']} Seiten indiziert"
-                                    + (f", {s['fehler']} Fehler" if s["fehler"] else ""), state="complete")
+                                    + (f", {s['fehler']} Fehler – Details unten" if s["fehler"] else ""),
+                              state="error" if s["fehler"] else "complete", expanded=bool(s["fehler"]))
     elif not kaputt:
         st.write("✅ Alles vollständig.")
