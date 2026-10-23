@@ -9,7 +9,7 @@ import sys
 
 import streamlit as st
 
-APP_VERSION = "2026-10-19"
+APP_VERSION = "2026-10-23"
 
 
 def _reload_changed_modules() -> bool:

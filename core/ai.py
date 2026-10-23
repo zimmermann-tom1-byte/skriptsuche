@@ -72,26 +72,47 @@ class AI:
         self.voyage_model = voyage_model
 
     # ---------- Indexierung ----------
-    def describe_page(self, jpeg: bytes, page_text: str) -> str:
-        """Beschreibt Formeln, Abbildungen und Handschrift einer Folie als Suchtext."""
+    PAGE_KINDS = ("inhalt", "titel", "struktur", "organisatorisch")
+
+    def describe_page(self, jpeg: bytes, page_text: str) -> tuple[str, str]:
+        """Ordnet eine Folie ein und beschreibt ihren Inhalt als Suchtext.
+
+        Rückgabe: (art, beschreibung) – art ∈ inhalt | titel | struktur | organisatorisch
+        """
         if not self.claude:
-            return ""
+            return "inhalt", ""
         prompt = (
-            "Das ist eine Seite aus Vorlesungsfolien (Ingenieurstudium, Mathe/Physik). "
-            "Der maschinenlesbare Text der Seite steht unten. Ergänze NUR, was dort fehlt: "
-            "Formeln aus Bildern (in einfacher Schreibweise, z. B. F = m*a, f'(x) = ...), "
-            "was Abbildungen/Diagramme/Skizzen zeigen, und handschriftliche Notizen. "
-            "Nenne am Ende 3–8 Fachbegriffe, unter denen man diese Seite suchen würde. "
-            "Antworte knapp auf Deutsch, ohne Einleitung. Wenn nichts zu ergänzen ist, antworte nur mit '-'.\n\n"
+            "Das ist eine Seite aus Vorlesungsunterlagen (Ingenieurstudium). Unten steht ihr "
+            "maschinenlesbarer Text (kann leer oder unvollständig sein).\n"
+            "1) Ordne die Seite ein:\n"
+            "   - titel: Deckblatt, Kapiteltrenner oder Folie mit nur einer Überschrift ohne fachlichen Inhalt\n"
+            "   - struktur: Lernziele, Gliederung, Agenda, Inhaltsverzeichnis, Überblick, Zusammenfassung ohne neue Inhalte\n"
+            "   - organisatorisch: Termine, Prüfungsregeln, Literatur, Kontakt, Danke/Fragen-Folien\n"
+            "   - inhalt: alles mit fachlichem Inhalt (Definitionen, Formeln, Herleitungen, Beispiele, "
+            "Aufgaben, Abbildungen, Tabellen, Lösungen, Handschrift)\n"
+            "2) Bei 'inhalt': Beschreibe, was der Text NICHT schon enthält – Formeln aus Bildern "
+            "(einfache Schreibweise, z. B. F = m*a), was Abbildungen/Diagramme/Schaltungen/Tabellen zeigen, "
+            "handschriftliche Notizen. Ist der Text leer, beschreibe den gesamten fachlichen Inhalt. "
+            "Danach 3–8 Fachbegriffe, unter denen man die Seite suchen würde.\n"
+            "   Bei allen anderen Arten: beschreibung leer lassen.\n"
+            'Antworte nur mit JSON: {"art": "...", "beschreibung": "..."} – Deutsch, knapp, ohne Einleitung.\n\n'
             f"Text der Seite:\n{page_text[:3000]}"
         )
         msg = self.claude.messages.create(
             model=self.index_model,
-            max_tokens=500,
+            max_tokens=700,
             messages=[{"role": "user", "content": [_image_block(jpeg), {"type": "text", "text": prompt}]}],
         )
         out = "".join(b.text for b in msg.content if b.type == "text").strip()
-        return "" if out == "-" else out
+        try:
+            data = _parse_json(out)
+            art = str(data.get("art", "inhalt")).strip().lower()
+            desc = str(data.get("beschreibung", "") or "").strip()
+        except Exception:
+            art, desc = "inhalt", ("" if out == "-" else out)
+        if art not in self.PAGE_KINDS:
+            art = "inhalt"
+        return art, ("" if desc == "-" else desc)
 
     def extract_topics(self, fach: str, name: str, pages: list[dict]) -> dict | None:
         """Themenübersicht eines Dokuments: Zusammenfassung + Themen mit Seitenbereichen."""
@@ -169,7 +190,9 @@ class AI:
         prompt = (
             f"Gesuchtes Thema: {thema}\n{suchtext}\n\n"
             f"Kandidaten aus den Vorlesungsfolien:\n{listing}\n\n"
-            f"Wähle die bis zu {top} hilfreichsten Seiten (beste zuerst). Lass unpassende weg. "
+            f"Wähle die bis zu {top} hilfreichsten Seiten (beste zuerst). Lass unpassende weg – ebenso "
+            "Titel- und Kapitelfolien, Lernziele, Gliederungen und Organisatorisches, sofern es eine "
+            "Seite mit dem eigentlichen Inhalt (Formel, Definition, Beispiel) gibt. "
             'Antworte nur mit JSON: [{"nr": 0, "grund": "ein kurzer Satz, was auf der Seite hilft"}]'
         )
         msg = self.claude.messages.create(

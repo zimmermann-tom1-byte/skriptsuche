@@ -76,6 +76,11 @@ class DB:
         if r.status_code >= 400:
             raise RuntimeError(f"Upload {path}: {r.status_code} {r.text[:200]}")
 
+    def download_image(self, path: str) -> bytes:
+        r = self.http.get(f"{self.url}/storage/v1/object/{BUCKET}/{quote(path)}")
+        r.raise_for_status()
+        return r.content
+
     def delete_images(self, paths: list[str]) -> None:
         for i in range(0, len(paths), 500):
             chunk = paths[i : i + 500]

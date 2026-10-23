@@ -66,9 +66,9 @@ def documents_overview(db: DB, fach: str | None = None) -> list[dict]:
     return rows
 
 
-def backfill(db: DB, ai: AI, log: Callable[[str], None] = print) -> dict:
+def backfill(db: DB, ai: AI, log: Callable[[str], None] = print, redescribe_limit: int = 400) -> dict:
     """Fehlende Daten nachholen: Vorlesungsdatum, Themen, Embeddings."""
-    stats = {"themen": 0, "embeddings": 0, "fehler": 0}
+    stats = {"themen": 0, "embeddings": 0, "neu_beschrieben": 0, "fehler": 0}
     docs = db.select("documents", {"select": "id,fach,name,lecture_date,topics,indexed_at"})
 
     for d in docs:
@@ -86,6 +86,27 @@ def backfill(db: DB, ai: AI, log: Callable[[str], None] = print) -> dict:
             except Exception as e:
                 stats["fehler"] += 1
                 log(f"   ✗ {e}")
+
+    # Seiten, die früher nur Stichworte bekommen haben (meist Bild-Folien), neu ansehen lassen
+    if ai.claude:
+        weak = db.select("pages", {
+            "page_kind_source": "eq.regel", "figure_description": "like.-*",
+            "select": "id,page_number,content,image_path", "limit": str(redescribe_limit),
+        })
+        weak = [p for p in weak if len((p.get("content") or "").strip()) < 300 and p.get("image_path")]
+        if weak:
+            log(f"🖼 {len(weak)} Bild-Folien werden neu beschrieben …")
+        for p in weak:
+            try:
+                kind, desc = ai.describe_page(db.download_image(p["image_path"]), p["content"] or "")
+                db.update("pages", {"id": f"eq.{p['id']}"}, {
+                    "page_kind": kind, "page_kind_source": "ki",
+                    "figure_description": desc, "embedding": None})  # Embedding wird unten neu erzeugt
+                stats["neu_beschrieben"] += 1
+            except Exception as e:
+                stats["fehler"] += 1
+                log(f"   ✗ Neubeschreibung S. {p['page_number']}: {e}")
+                break
 
     if ai.voyage_key:
         missing = db.select("pages", {

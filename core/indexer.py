@@ -79,14 +79,16 @@ def index_pdf(
         image_path = f"{document_id}/{n:04d}.jpg"
         db.upload_image(image_path, jpeg)
 
-        desc = ""
+        desc, kind, source = "", "inhalt", "regel"
         if use_vision and _needs_vision(page, text):
             try:
-                desc = ai.describe_page(jpeg, text)
+                kind, desc = ai.describe_page(jpeg, text)
+                source = "ki"
             except Exception as e:  # Indexierung nicht wegen einer Seite abbrechen
                 log(f"    ⚠ KI-Beschreibung S. {n} fehlgeschlagen: {e}")
         pages.append({"document_id": document_id, "page_number": n, "content": text,
-                      "figure_description": desc, "image_path": image_path})
+                      "figure_description": desc, "image_path": image_path,
+                      "page_kind": kind, "page_kind_source": source})
 
     embed_inputs = [
         f"{meta['fach']} | {meta['name']} | Seite {p['page_number']}\n{p['content']}\n{p['figure_description']}"[:8000]
@@ -101,6 +103,10 @@ def index_pdf(
 
     for k in range(0, len(pages), 50):
         db.insert("pages", pages[k : k + 50])
+    try:  # Seiten ohne KI-Einordnung per Regel einordnen (Titel, Lernziele …)
+        db.rpc("classify_pages", {"doc": document_id})
+    except Exception as e:
+        log(f"    ⚠ Einordnung der Seiten fehlgeschlagen: {e}")
 
     db.update("documents", {"id": f"eq.{document_id}"},
               {"indexed_at": datetime.now(timezone.utc).isoformat()})
